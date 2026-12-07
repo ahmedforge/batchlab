@@ -38,6 +38,12 @@ class Scheduler(ABC):
     def admission_time(self, waiting: deque[Request], active: int, exhausted: bool) -> float:
         """Earliest dispatch time, or infinity to wait for another event."""
 
+    def reserve(self, request: Request) -> bool:
+        return True
+
+    def release(self, request: Request) -> None:
+        pass
+
     def steps(self, trace: Iterable[Request]) -> Iterator[State]:
         """Yield the current mutable state at idle arrivals and decode boundaries."""
         pending = deque(sorted(trace, key=lambda r: r.arrival_time))
@@ -55,6 +61,10 @@ class Scheduler(ABC):
             deadline = self.admission_time(waiting, len(slots), not pending) if waiting else inf
             if deadline <= state.time:
                 for _ in range(min(len(waiting), self.server.max_batch_size - len(slots))):
+                    if not self.reserve(waiting[0]):
+                        if not slots:
+                            raise ValueError("insufficient available cache for queued request")
+                        break
                     request = waiting.popleft()
                     slots.append(Slot(request))
                     cost = self.server.prefill_time(request)
@@ -70,6 +80,7 @@ class Scheduler(ABC):
                     if slot.produced == 1:
                         slot.first_token = state.time
                     if slot.produced == slot.request.output_tokens:
+                        self.release(slot.request)
                         state.completions.append(Completion(slot.request, slot.first_token, state.time))
                     else:
                         survivors.append(slot)
